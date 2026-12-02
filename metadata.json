@@ -1,0 +1,6 @@
+{
+  "name": "9 de Dezembro",
+  "description": "Contagem regressiva em azul metálico até o dia 9 de dezembro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
