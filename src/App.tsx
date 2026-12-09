@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, KeyRound, Link2, Lock, LogOut, PartyPopper } from 'lucide-react';
+import { Check, Copy, Download, KeyRound, Link2, Lock, LogOut, PartyPopper } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import AmbientParticles from './components/AmbientParticles';
 import DailyHintSection from './components/DailyHintSection';
@@ -23,8 +23,31 @@ import {
 } from './types/gift';
 import { decodeSongsFromHash } from './types/music';
 
-const STORAGE_KEY = 'nove_de_dezembro_gift_v2';
+const STORAGE_KEY = 'nove_de_dezembro_gift_v3';
+const LEGACY_STORAGE_KEY_V2 = 'nove_de_dezembro_gift_v2';
 const LEGACY_SONGS_KEY = 'nove_de_dezembro_songs_v1';
+
+function computeGiftFingerprint(data: GiftData): string {
+  const parts = [
+    data.editorPin,
+    `s:${data.songs.length}:${data.songs.map((s) => `${s.id}|${s.title}|${s.url}`).join(',')}`,
+    `p:${data.photos.length}:${data.photos.map((p) => `${p.id}|${p.caption}|${p.url.length}`).join(',')}`,
+    `l:${data.letters.length}:${data.letters.map((l) => `${l.id}|${l.author}|${l.body.length}`).join(',')}`,
+    `d:${data.dailyNotes.length}:${data.dailyNotes.map((n) => `${n.date}|${n.text.length}`).join(',')}`,
+  ];
+  return parts.join('::');
+}
+
+const DEFAULT_GIFT_FINGERPRINT = computeGiftFingerprint(DEFAULT_GIFT);
+
+function hasAnyGiftContent(data: GiftData): boolean {
+  return (
+    data.songs.length > 0 ||
+    data.photos.length > 0 ||
+    data.letters.length > 0 ||
+    data.dailyNotes.length > 0
+  );
+}
 
 interface TimeLeft {
   days: number;
@@ -138,42 +161,74 @@ function loadInitialGift(): { gift: GiftData; isSharedGiftUrl: boolean } {
     }
   }
 
-  try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && typeof parsed === 'object') {
-        let letters = DEFAULT_GIFT.letters;
-        if (Array.isArray(parsed.letters)) {
-          letters = parsed.letters;
-        } else if (
-          parsed.letter &&
-          typeof parsed.letter === 'object' &&
-          typeof parsed.letter.body === 'string' &&
-          parsed.letter.body.trim()
-        ) {
-          letters = [
-            {
-              id: 'migrated-letter-0',
-              author:
-                typeof parsed.letter.signature === 'string' && parsed.letter.signature.trim()
-                  ? parsed.letter.signature.trim()
-                  : 'Com amor',
-              title:
-                typeof parsed.letter.title === 'string' && parsed.letter.title.trim()
-                  ? parsed.letter.title.trim()
-                  : 'Para você, no seu dia',
-              body: parsed.letter.body,
-              signature:
-                typeof parsed.letter.signature === 'string' && parsed.letter.signature.trim()
-                  ? parsed.letter.signature.trim()
-                  : undefined,
-            },
-          ];
-        }
+  const defaultHasContent = hasAnyGiftContent(DEFAULT_GIFT);
 
-        return {
-          gift: {
+  try {
+    // v3 storage binds local drafts to the deployed DEFAULT_GIFT fingerprint.
+    // Whenever a new defaultGift.ts is deployed on Vercel, every browser immediately picks up the new content.
+    const savedV3 = window.localStorage.getItem(STORAGE_KEY);
+    if (savedV3) {
+      const wrapper = JSON.parse(savedV3);
+      if (
+        wrapper &&
+        typeof wrapper === 'object' &&
+        wrapper.baseFingerprint === DEFAULT_GIFT_FINGERPRINT &&
+        wrapper.gift &&
+        typeof wrapper.gift === 'object'
+      ) {
+        const parsed = wrapper.gift;
+        const candidate: GiftData = {
+          editorPin:
+            typeof parsed.editorPin === 'string' && parsed.editorPin.trim()
+              ? parsed.editorPin
+              : DEFAULT_GIFT.editorPin,
+          songs: Array.isArray(parsed.songs) ? parsed.songs : DEFAULT_GIFT.songs,
+          photos: Array.isArray(parsed.photos) ? parsed.photos : DEFAULT_GIFT.photos,
+          letters: Array.isArray(parsed.letters) ? parsed.letters : DEFAULT_GIFT.letters,
+          dailyNotes: Array.isArray(parsed.dailyNotes)
+            ? parsed.dailyNotes
+            : DEFAULT_GIFT.dailyNotes,
+        };
+        return { gift: candidate, isSharedGiftUrl: false };
+      }
+    }
+
+    // Only migrate legacy v2/v1 browser drafts when the deployed DEFAULT_GIFT is still empty
+    if (!defaultHasContent) {
+      const savedV2 = window.localStorage.getItem(LEGACY_STORAGE_KEY_V2);
+      if (savedV2) {
+        const parsed = JSON.parse(savedV2);
+        if (parsed && typeof parsed === 'object') {
+          let letters = DEFAULT_GIFT.letters;
+          if (Array.isArray(parsed.letters)) {
+            letters = parsed.letters;
+          } else if (
+            parsed.letter &&
+            typeof parsed.letter === 'object' &&
+            typeof parsed.letter.body === 'string' &&
+            parsed.letter.body.trim()
+          ) {
+            letters = [
+              {
+                id: 'migrated-letter-0',
+                author:
+                  typeof parsed.letter.signature === 'string' && parsed.letter.signature.trim()
+                    ? parsed.letter.signature.trim()
+                    : 'Com amor',
+                title:
+                  typeof parsed.letter.title === 'string' && parsed.letter.title.trim()
+                    ? parsed.letter.title.trim()
+                    : 'Para você, no seu dia',
+                body: parsed.letter.body,
+                signature:
+                  typeof parsed.letter.signature === 'string' && parsed.letter.signature.trim()
+                    ? parsed.letter.signature.trim()
+                    : undefined,
+              },
+            ];
+          }
+
+          const candidate: GiftData = {
             editorPin:
               typeof parsed.editorPin === 'string' && parsed.editorPin.trim()
                 ? parsed.editorPin
@@ -184,24 +239,26 @@ function loadInitialGift(): { gift: GiftData; isSharedGiftUrl: boolean } {
             dailyNotes: Array.isArray(parsed.dailyNotes)
               ? parsed.dailyNotes
               : DEFAULT_GIFT.dailyNotes,
-          },
-          isSharedGiftUrl: false,
-        };
-      }
-    }
+          };
 
-    // Migrate any songs saved under v1 storage key
-    const legacySongsRaw = window.localStorage.getItem(LEGACY_SONGS_KEY);
-    if (legacySongsRaw) {
-      const legacySongs = JSON.parse(legacySongsRaw);
-      if (Array.isArray(legacySongs)) {
-        return {
-          gift: {
-            ...DEFAULT_GIFT,
-            songs: legacySongs,
-          },
-          isSharedGiftUrl: false,
-        };
+          if (hasAnyGiftContent(candidate)) {
+            return { gift: candidate, isSharedGiftUrl: false };
+          }
+        }
+      }
+
+      const legacySongsRaw = window.localStorage.getItem(LEGACY_SONGS_KEY);
+      if (legacySongsRaw) {
+        const legacySongs = JSON.parse(legacySongsRaw);
+        if (Array.isArray(legacySongs) && legacySongs.length > 0) {
+          return {
+            gift: {
+              ...DEFAULT_GIFT,
+              songs: legacySongs,
+            },
+            isSharedGiftUrl: false,
+          };
+        }
       }
     }
   } catch {
@@ -255,6 +312,7 @@ export default function App() {
   const [isEditorMode, setIsEditorMode] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [timeLeft, setTimeLeft] = useState<TimeLeft>(() => calculateTimeLeft());
   const prefersReducedMotion = useReducedMotion();
   const hasCelebratedRef = useRef(false);
@@ -310,21 +368,63 @@ export default function App() {
     }
   }, [timeLeft.isBirthday]);
 
-  // Persist changes locally whenever creator edits
+  // Persist changes locally only when creator is actively editing, tagged with the current deployed baseFingerprint
   useEffect(() => {
-    if (isSharedGiftUrl && !isEditorMode) return;
+    if (!isEditorMode) return;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(gift));
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          baseFingerprint: DEFAULT_GIFT_FINGERPRINT,
+          gift,
+        })
+      );
     } catch {
       // Ignore storage quota errors
     }
-  }, [gift, isSharedGiftUrl, isEditorMode]);
+  }, [gift, isEditorMode]);
 
   // By default (for her), ONLY the Cronômetro tab is unlocked before Dec 9.
   // The other 3 tabs unlock automatically at Dec 9 00:00, or when the creator unlocks Editor Mode with the PIN.
   const areOtherTabsUnlocked = timeLeft.isBirthday || isEditorMode;
 
   const countdownSummary = `${timeLeft.days}d ${padTwo(timeLeft.hours)}:${padTwo(timeLeft.minutes)}:${padTwo(timeLeft.seconds)}`;
+
+  function buildDefaultGiftFileContent(): string {
+    return `import type { GiftData } from '../types/gift';\n\n/**\n * Conteúdo salvo do presente.\n * Substitua o arquivo src/data/defaultGift.ts no seu projeto e faça o deploy na Vercel.\n */\nexport const DEFAULT_GIFT: GiftData = ${JSON.stringify(gift, null, 2)};\n`;
+  }
+
+  function handleDownloadDefaultGiftTs() {
+    const fileContent = buildDefaultGiftFileContent();
+    const blob = new Blob([fileContent], { type: 'text/typescript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'defaultGift.ts';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleCopyDefaultGiftCode() {
+    const fileContent = buildDefaultGiftFileContent();
+    try {
+      await navigator.clipboard.writeText(fileContent);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2600);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = fileContent;
+      textarea.className = 'fixed opacity-0 pointer-events-none';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2600);
+    }
+  }
 
   async function handleCopyShareLink() {
     const base = `${window.location.origin}${window.location.pathname}`;
@@ -513,6 +613,31 @@ export default function App() {
               <span>As abas Músicas, Fotos e Cartas seguem bloqueadas para ela até 09/12.</span>
             </p>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyDefaultGiftCode}
+                className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-[#b4d2f5]/25 bg-[#16365e] px-3.5 py-1.5 text-xs font-medium text-[#edf4ff] whitespace-nowrap shrink-0 transition-colors hover:bg-[#1f497d]"
+              >
+                {copiedCode ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Código copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Copiar p/ GitHub</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadDefaultGiftTs}
+                className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-[#b4d2f5]/25 bg-[#16365e] px-3.5 py-1.5 text-xs font-medium text-[#edf4ff] whitespace-nowrap shrink-0 transition-colors hover:bg-[#1f497d]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Baixar p/ Vercel</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
